@@ -2,6 +2,7 @@ import {
   HandLandmarker,
   FilesetResolver,
 } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+import { askAssistant } from "./ai-assistant.js";
 
 const video = document.getElementById("video");
 const canvas = document.getElementById("overlay");
@@ -13,13 +14,28 @@ const sentenceBox = document.getElementById("sentenceBox");
 const addWordBtn = document.getElementById("addWordBtn");
 const clearBtn = document.getElementById("clearSentenceBtn");
 const speakBtn = document.getElementById("speakSignBtn");
+const explainBtn = document.getElementById("explainSignBtn");
 
 let handLandmarker = null;
 let running = false;
 let currentLabel = "";
+let candidateLabel = "";
+let stableCount = 0;
+const STABLE_THRESHOLD = 4;
 let lastVideoTime = -1;
+let lessons = [];
 
-// فحص بسيط للأصابع المفرودة (السبابة، الوسطى، البنصر، الخنصر) + الإبهام تقريبي
+async function loadLessons() {
+  try {
+    const res = await fetch("./data/sign_course.json");
+    if (!res.ok) return;
+    const data = await res.json();
+    lessons = data.lessons || [];
+  } catch (err) {
+    console.warn("Could not load sign_course.json:", err);
+  }
+}
+
 function classifyHand(landmarks) {
   const tips = [8, 12, 16, 20];
   const pips = [6, 10, 14, 18];
@@ -55,21 +71,44 @@ function drawLandmarks(landmarks) {
   }
 }
 
+async function createLandmarker(vision, delegate) {
+  return HandLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath:
+        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+      delegate,
+    },
+    runningMode: "VIDEO",
+    numHands: 1,
+  });
+}
+
 async function initModel() {
   if (handLandmarker) return;
   detectedEl.textContent = "جاري تحميل نموذج تتبع اليد...";
   const vision = await FilesetResolver.forVisionTasks(
     "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
   );
-  handLandmarker = await HandLandmarker.createFromOptions(vision, {
-    baseOptions: {
-      modelAssetPath:
-        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
-      delegate: "GPU",
-    },
-    runningMode: "VIDEO",
-    numHands: 1,
-  });
+  try {
+    handLandmarker = await createLandmarker(vision, "GPU");
+  } catch (err) {
+    console.warn("GPU delegate failed, falling back to CPU:", err);
+    handLandmarker = await createLandmarker(vision, "CPU");
+  }
+}
+
+function updateStability(rawLabel) {
+  if (rawLabel === candidateLabel) {
+    stableCount++;
+  } else {
+    candidateLabel = rawLabel;
+    stableCount = 1;
+  }
+
+  if (stableCount >= STABLE_THRESHOLD && rawLabel !== currentLabel) {
+    currentLabel = rawLabel;
+    detectedEl.textContent = currentLabel;
+  }
 }
 
 function loop() {
@@ -84,10 +123,11 @@ function loop() {
     if (results.landmarks && results.landmarks.length > 0) {
       const lm = results.landmarks[0];
       drawLandmarks(lm);
-      currentLabel = classifyHand(lm);
-      detectedEl.textContent = currentLabel;
+      updateStability(classifyHand(lm));
     } else {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      candidateLabel = "";
+      stableCount = 0;
       currentLabel = "";
       detectedEl.textContent = "ارفع يدك أمام الكاميرا";
     }
@@ -130,3 +170,20 @@ speakBtn.addEventListener("click", () => {
   window.speechSynthesis.cancel();
   window.speechSynthesis.speak(utter);
 });
+
+if (explainBtn) {
+  explainBtn.addEventListener("click", async () => {
+    const query = currentLabel || sentenceBox.value.trim();
+    if (!query) {
+      detectedEl.textContent = "ارفع يدك أو اكتب كلمة الأول";
+      return;
+    }
+    const reply = await askAssistant({
+      prompt: `اشرح حركة ${query}`,
+      lessons,
+    });
+    detectedEl.textContent = reply;
+  });
+}
+
+loadLessons();
