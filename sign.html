@@ -1,35 +1,304 @@
-<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>كاميرا الإشارة - Deaf Bridge</title>
-  <link rel="stylesheet" href="styles.css" />
-</head>
-<body>
-  <main class="app">
-    <section class="top-screen">
-      <div class="toolbar">
-        <a href="./" class="phrase-btn" style="text-decoration:none;padding:10px 14px;border-radius:10px;">رجوع للنص</a>
-        <button id="startCamBtn" type="button">تشغيل الكاميرا</button>
-        <button id="speakSignBtn" type="button">انطق الجملة</button>
-      </div>
-      <div style="position:relative;max-width:480px;width:100%;margin:12px auto;">
-        <video id="video" playsinline autoplay muted style="width:100%;border-radius:12px;background:#000;"></video>
-        <canvas id="overlay" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"></canvas>
-      </div>
-      <div id="detectedSign" class="output-text">اضغط "تشغيل الكاميرا" للبدء</div>
-    </section>
+import {
+  HandLandmarker,
+  FilesetResolver,
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+import { askAssistant } from "./ai-assistant.js";
 
-    <section class="bottom-panel">
-      <textarea id="sentenceBox" rows="2" placeholder="الجملة المتجمعة من الإشارات..."></textarea>
-      <div class="actions">
-        <button id="addWordBtn" type="button">إضافة الإشارة</button>
-        <button id="clearSentenceBtn" type="button">مسح</button>
-      </div>
-    </section>
-  </main>
+const video = document.getElementById("video");
+const canvas = document.getElementById("overlay");
+const ctx = canvas.getContext("2d");
 
-  <script type="module" src="sign.js"></script>
-</body>
-</html>
+const startBtn = document.getElementById("startCamBtn");
+const detectedEl = document.getElementById("detectedSign");
+const sentenceBox = document.getElementById("sentenceBox");
+const addWordBtn = document.getElementById("addWordBtn");
+const clearBtn = document.getElementById("clearSentenceBtn");
+const speakBtn = document.getElementById("speakSignBtn");
+const explainBtn = document.getElementById("explainSignBtn");
+
+const gestureNameInput = document.getElementById("gestureNameInput");
+const saveGestureBtn = document.getElementById("saveGestureBtn");
+const exportGesturesBtn = document.getElementById("exportGesturesBtn");
+const clearGesturesBtn = document.getElementById("clearGesturesBtn");
+
+const STORAGE_KEY = "deaf_bridge_custom_gestures_v1";
+
+let handLandmarker = null;
+let running = false;
+let currentLabel = "";
+let candidateLabel = "";
+let stableCount = 0;
+const STABLE_THRESHOLD = 4;
+let lastVideoTime = -1;
+let lessons = [];
+let latestLandmarks = null;
+let savedGestures = loadSavedGestures();
+
+function loadSavedGestures() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+function persistGestures() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(savedGestures));
+}
+
+function normalizeLandmarks(landmarks) {
+  const wrist = landmarks[0];
+  const centered = landmarks.map((pt) => ({
+    x: pt.x - wrist.x,
+    y: pt.y - wrist.y,
+    z: (pt.z || 0) - (wrist.z || 0),
+  }));
+
+  const middleMcp = centered[9];
+  const scale = Math.hypot(middleMcp.x, middleMcp.y, middleMcp.z) || 1;
+
+  return centered.map((pt) => ({
+    x: pt.x / scale,
+    y: pt.y / scale,
+    z: pt.z / scale,
+  }));
+}
+
+function distanceBetween(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) {
+    const dx = a[i].x - b[i].x;
+    const dy = a[i].y - b[i].y;
+    const dz = a[i].z - b[i].z;
+    sum += dx * dx + dy * dy + dz * dz;
+  }
+  return Math.sqrt(sum / a.length);
+}
+
+function matchCustomGesture(landmarks, maxThreshold = 0.55) {
+  if (!savedGestures.length) return null;
+  const current = normalizeLandmarks(landmarks);
+
+  let bestLabel = null;
+  let bestDist = Infinity;
+
+  for (const item of savedGestures) {
+    const d = distanceBetween(current, item.vector);
+    if (d < bestDist) {
+      bestDist = d;
+      bestLabel = item.label;
+    }
+  }
+
+  return bestDist <= maxThreshold ? bestLabel : null;
+}
+
+async function loadLessons() {
+  try {
+    const res = await fetch("./data/sign_course.json");
+    if (!res.ok) return;
+    const data = await res.json();
+    lessons = data.lessons || [];
+  } catch (err) {
+    console.warn("Could not load sign_course.json:", err);
+  }
+}
+
+function classifyHand(landmarks) {
+  const tips = [8, 12, 16, 20];
+  const pips = [6, 10, 14, 18];
+
+  let extended = 0;
+  for (let i = 0; i < tips.length; i++) {
+    if (landmarks[tips[i]].y < landmarks[pips[i]].y) {
+      extended++;
+    }
+  }
+
+  const thumbExtended =
+    Math.abs(landmarks[4].x - landmarks[17].x) >
+    Math.abs(landmarks[3].x - landmarks[17].x) + 0.04;
+
+  if (extended === 0 && !thumbExtended) return "قبضة / انتظر";
+  if (extended === 1 && !thumbExtended) return "واحد / أنا";
+  if (extended === 2) return "اتنين / تمام";
+  if (extended >= 4 && thumbExtended) return "توقف / مرحباً";
+  if (thumbExtended && extended <= 1) return "موافق";
+  return `إشارة (${extended + (thumbExtended ? 1 : 0)} أصابع)`;
+}
+
+function drawLandmarks(landmarks) {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#38bdf8";
+  for (const pt of landmarks) {
+    const x = pt.x * canvas.width;
+    const y = pt.y * canvas.height;
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+async function createLandmarker(vision, delegate) {
+  return HandLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath:
+        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+      delegate,
+    },
+    runningMode: "VIDEO",
+    numHands: 1,
+  });
+}
+
+async function initModel() {
+  if (handLandmarker) return;
+  detectedEl.textContent = "جاري تحميل نموذج تتبع اليد...";
+  const vision = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+  );
+  try {
+    handLandmarker = await createLandmarker(vision, "GPU");
+  } catch (err) {
+    console.warn("GPU delegate failed, falling back to CPU:", err);
+    handLandmarker = await createLandmarker(vision, "CPU");
+  }
+}
+
+function updateStability(rawLabel) {
+  if (rawLabel === candidateLabel) {
+    stableCount++;
+  } else {
+    candidateLabel = rawLabel;
+    stableCount = 1;
+  }
+
+  if (stableCount >= STABLE_THRESHOLD && rawLabel !== currentLabel) {
+    currentLabel = rawLabel;
+    detectedEl.textContent = currentLabel;
+  }
+}
+
+function loop() {
+  if (!running) return;
+
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+
+    const results = handLandmarker.detectForVideo(video, performance.now());
+    if (results.landmarks && results.landmarks.length > 0) {
+      const lm = results.landmarks[0];
+      latestLandmarks = lm;
+      drawLandmarks(lm);
+
+      const customMatch = matchCustomGesture(lm);
+      const label = customMatch || classifyHand(lm);
+      updateStability(label);
+    } else {
+      latestLandmarks = null;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      candidateLabel = "";
+      stableCount = 0;
+      currentLabel = "";
+      detectedEl.textContent = "ارفع يدك أمام الكاميرا";
+    }
+  }
+
+  requestAnimationFrame(loop);
+}
+
+startBtn.addEventListener("click", async () => {
+  try {
+    await initModel();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user" },
+      audio: false,
+    });
+    video.srcObject = stream;
+    running = true;
+    startBtn.disabled = true;
+    loop();
+  } catch (err) {
+    console.error(err);
+    detectedEl.textContent = "تعذر فتح الكاميرا أو تحميل النموذج";
+  }
+});
+
+if (saveGestureBtn) {
+  saveGestureBtn.addEventListener("click", () => {
+    const label = gestureNameInput?.value.trim();
+    if (!label) {
+      detectedEl.textContent = "اكتب اسم الإشارة الأول";
+      return;
+    }
+    if (!latestLandmarks) {
+      detectedEl.textContent = "ارفع يدك أمام الكاميرا الأول";
+      return;
+    }
+    savedGestures.push({
+      label,
+      vector: normalizeLandmarks(latestLandmarks),
+    });
+    persistGestures();
+    detectedEl.textContent = `تم حفظ الإشارة: ${label} (${savedGestures.length})`;
+  });
+}
+
+if (exportGesturesBtn) {
+  exportGesturesBtn.addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(savedGestures, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "custom_gestures.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+}
+
+if (clearGesturesBtn) {
+  clearGesturesBtn.addEventListener("click", () => {
+    savedGestures = [];
+    localStorage.removeItem(STORAGE_KEY);
+    detectedEl.textContent = "تم مسح الإشارات المحفوظة";
+  });
+}
+
+addWordBtn.addEventListener("click", () => {
+  if (!currentLabel) return;
+  sentenceBox.value = `${sentenceBox.value} ${currentLabel}`.trim();
+});
+
+clearBtn.addEventListener("click", () => {
+  sentenceBox.value = "";
+});
+
+speakBtn.addEventListener("click", () => {
+  const txt = sentenceBox.value.trim();
+  if (!txt || !("speechSynthesis" in window)) return;
+  const utter = new SpeechSynthesisUtterance(txt);
+  utter.lang = "ar-EG";
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(utter);
+});
+
+if (explainBtn) {
+  explainBtn.addEventListener("click", async () => {
+    const query = currentLabel || sentenceBox.value.trim();
+    if (!query) {
+      detectedEl.textContent = "ارفع يدك أو اكتب كلمة الأول";
+      return;
+    }
+    const reply = await askAssistant({
+      prompt: `اشرح حركة ${query}`,
+      lessons,
+    });
+    detectedEl.textContent = reply;
+  });
+}
+
+loadLessons();
