@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>كاميرا الإشارة - Deaf Bridge</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="app">
+    <section class="top-screen">
+      <div class="toolbar">
+        <a href="./" class="phrase-btn" style="text-decoration:none;padding:10px 14px;border-radius:10px;">رجوع للنص</a>
+        <button id="startCamBtn" type="button">تشغيل الكاميرا</button>
+        <button id="speakSignBtn" type="button">انطق الجملة</button>
+      </div>
+      <div style="position:relative;max-width:480px;width:100%;margin:12px auto;">
+        <video id="video" playsinline autoplay muted style="width:100%;border-radius:12px;background:#000;"></video>
+        <canvas id="overlay" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;"></canvas>
+      </div>
+      <div id="detectedSign" class="output-text">اضغط "تشغيل الكاميرا" للبدء</div>
+    </section>
+
+    <section class="bottom-panel">
+      <textarea id="sentenceBox" rows="2" placeholder="الجملة المتجمعة من الإشارات..."></textarea>
+      <div class="actions">
+        <button id="addWordBtn" type="button">إضافة الإشارة</button>
+        <button id="clearSentenceBtn" type="button">مسح</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="sign.js"></script>
+</body>
+</html>
