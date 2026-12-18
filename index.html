@@ -6,6 +6,65 @@
   <title>Deaf Bridge Chat</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="manifest" href="manifest.json" />
+  <style>
+    .sign-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.82);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      z-index: 999;
+    }
+    .sign-modal-backdrop.open { display: flex; }
+    .sign-modal {
+      width: 100%;
+      max-width: 780px;
+      max-height: 86vh;
+      overflow: auto;
+      background: #0f172a;
+      color: #f8fafc;
+      border: 2px solid #38bdf8;
+      border-radius: 16px;
+      padding: 14px;
+    }
+    .sign-modal-head {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .sign-modal-head h2 { margin: 0; font-size: 18px; color: #7dd3fc; }
+    .sign-search {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #475569;
+      background: #1e293b;
+      color: #fff;
+      font-size: 15px;
+      margin-bottom: 10px;
+    }
+    .sign-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+      gap: 8px;
+    }
+    .sign-item {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 10px;
+      color: #fff;
+      text-align: right;
+      cursor: pointer;
+    }
+    .sign-item:hover { border-color: #38bdf8; }
+    .sign-item strong { display: block; font-size: 14px; }
+    .sign-item span { font-size: 12px; color: #94a3b8; }
+  </style>
 </head>
 <body>
   <main class="app">
@@ -13,6 +72,7 @@
       <div class="toolbar">
         <button id="flipBtn" type="button">قلب الشاشة</button>
         <button id="listenBtn" type="button">اسمع الكلام</button>
+        <button id="openSignModalBtn" type="button" class="phrase-btn">القاموس الإشاري</button>
         <a href="./sign.html" class="phrase-btn" style="text-decoration:none;padding:10px 14px;border-radius:10px;">كاميرا الإشارة</a>
         <a href="./courses.html" class="phrase-btn" style="text-decoration:none;padding:10px 14px;border-radius:10px;">الكورسات والـ AI</a>
       </div>
@@ -29,6 +89,79 @@
     </section>
   </main>
 
+  <div id="signModal" class="sign-modal-backdrop" role="dialog" aria-modal="true" aria-label="القاموس الإشاري">
+    <div class="sign-modal">
+      <div class="sign-modal-head">
+        <h2>القاموس الإشاري السريع</h2>
+        <div style="display:flex;gap:8px;">
+          <a href="./sign.html" style="color:#38bdf8;text-decoration:none;padding:6px 10px;border:1px solid #38bdf8;border-radius:8px;font-size:13px;">فتح الصفحة الكاملة</a>
+          <button id="closeSignModalBtn" type="button">إغلاق</button>
+        </div>
+      </div>
+      <input id="signSearch" class="sign-search" type="search" placeholder="ابحث عن إشارة أو رقم صفحة..." />
+      <div id="signGrid" class="sign-grid"></div>
+    </div>
+  </div>
+
   <script src="app.js"></script>
+  <script>
+    (function () {
+      const SIGNS = [
+        [19,"أسرة"],[22,"أب"],[23,"أم"],[24,"أخت"],[25,"أخ"],[36,"زواج"],[61,"يصلي / الصلاة"],[63,"الصوم"],
+        [89,"مسجد"],[157,"بيت"],[159,"باب"],[169,"مطبخ"],[186,"دورة مياه"],[200,"هاتف - تلفون"],[260,"بطاطا - بطاطس"],
+        [280,"خبز"],[281,"شاي"],[288,"قهوة"],[299,"ماء"],[370,"مدرسة"],[379,"كتاب"],[400,"سؤال"],[401,"جواب"],
+        [461,"جميل"],[474,"خائف"],[475,"سعيد - مسرور"],[476,"حزين"],[492,"تعب"],[511,"كرة القدم"],[586,"مستشفى"],
+        [587,"إسعافات أولية"],[609,"صداع"],[610,"ألم"],[626,"دواء"],[649,"إعاقة سمعية"],[703,"مدينة"],[710,"شمال"],
+        [711,"جنوب"],[712,"شرق"],[713,"غرب"],[791,"جمهورية مصر العربية"],[875,"دولار"],[881,"سائق"],[916,"طبيب"],
+        [929,"يشتري"],[930,"يبيع"],[934,"بخس - رخيص"],[935,"غال"],[944,"نقود"],[946,"بنك"],[982,"ساعة"],[989,"يوم"],
+        [990,"غدا"],[991,"أمس"],[1024,"طريق"],[1038,"طائرة"],[1039,"سيارة أجرة - تاكسي"],[1040,"حافلة - باص"],
+        [1044,"سيارة"],[1046,"مطار"],[1049,"سيارة إسعاف"],[1050,"سيارة شرطة"],[1073,"أنا"],[1074,"نحن"],[1075,"أنت"],
+        [1113,"كم ؟"],[1114,"ماذا ؟"],[1115,"لماذا - السبب"],[1117,"كيف ؟"],[1118,"متى ؟"],[1119,"أين ؟"],[1125,"يأكل"],
+        [1126,"يشرب"],[1127,"ينام"],[1134,"يفتح"],[1135,"يقفل - يغلق"],[1138,"يمشي"],[1147,"يساعد"],[1207,"أزرق"],
+        [1210,"أحمر"],[1213,"أخضر"],[1220,"يمين"],[1221,"يسار"],[1235,"صديق"],[1240,"السلام عليكم"],[1241,"أهلا وسهلا"],
+        [1242,"شكرا"],[1243,"تفضل"],[1245,"الكمبيوتر"],[1329,"الدوحة"],[1409,"الطوارئ"]
+      ];
+
+      const modal = document.getElementById("signModal");
+      const openBtn = document.getElementById("openSignModalBtn");
+      const closeBtn = document.getElementById("closeSignModalBtn");
+      const searchInput = document.getElementById("signSearch");
+      const grid = document.getElementById("signGrid");
+      const outputText = document.getElementById("outputText");
+
+      function speak(text) {
+        if ("speechSynthesis" in window) {
+          speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance(text);
+          u.lang = "ar-EG";
+          u.rate = 0.95;
+          speechSynthesis.speak(u);
+        }
+      }
+
+      function renderSigns() {
+        const q = searchInput.value.trim();
+        const filtered = SIGNS.filter(([pg, w]) => !q || w.includes(q) || String(pg).includes(q));
+        grid.innerHTML = filtered.map(([pg, w]) => `
+          <button type="button" class="sign-item" data-word="${w}">
+            <strong>${w}</strong>
+            <span>صـ ${pg}</span>
+          </button>
+        `).join("");
+        grid.querySelectorAll(".sign-item").forEach(btn => {
+          btn.onclick = () => {
+            const word = btn.dataset.word;
+            if (outputText) outputText.textContent = word;
+            speak(word);
+          };
+        });
+      }
+
+      openBtn.onclick = () => { modal.classList.add("open"); renderSigns(); searchInput.focus(); };
+      closeBtn.onclick = () => modal.classList.remove("open");
+      modal.onclick = (e) => { if (e.target === modal) modal.classList.remove("open"); };
+      searchInput.oninput = renderSigns;
+    })();
+  </script>
 </body>
 </html>
