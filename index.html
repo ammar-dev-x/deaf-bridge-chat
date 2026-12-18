@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Deaf Bridge Chat</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="manifest" href="manifest.json" />
+</head>
+<body>
+  <main class="app">
+    <section class="top-screen" aria-label="شاشة الطرف الآخر">
+      <div class="toolbar">
+        <button id="flipBtn" type="button">قلب الشاشة</button>
+        <button id="listenBtn" type="button">اسمع الكلام</button>
+      </div>
+      <div id="outputText" class="output-text">مرحباً، اكتب أو اضغط جملة جاهزة</div>
+    </section>
+
+    <section class="bottom-panel" aria-label="لوحة التحكم">
+      <textarea id="inputText" rows="3" placeholder="اكتب رسالتك هنا..."></textarea>
+      <div class="actions">
+        <button id="speakBtn" type="button">انطق وعرض</button>
+        <button id="clearBtn" type="button">مسح</button>
+      </div>
+      <div id="quickPhrases" class="quick-phrases"></div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
