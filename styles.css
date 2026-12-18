@@ -1,0 +1,73 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  background: #0f172a;
+  color: #f8fafc;
+}
+.app {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-rows: 1fr auto;
+}
+.top-screen {
+  padding: 16px;
+  background: #1e293b;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-bottom: 2px solid #334155;
+}
+.toolbar {
+  display: flex;
+  gap: 8px;
+}
+.output-text {
+  font-size: clamp(1.5rem, 5vw, 3rem);
+  font-weight: 700;
+  text-align: center;
+  padding: 24px 12px;
+  line-height: 1.4;
+  transition: transform 0.2s ease;
+}
+.output-text.flipped {
+  transform: rotate(180deg);
+}
+.bottom-panel {
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  background: #0f172a;
+}
+textarea {
+  width: 100%;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #fff;
+  font-size: 1rem;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+}
+button {
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: #2563eb;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+button#clearBtn { background: #475569; }
+.quick-phrases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.phrase-btn {
+  background: #334155;
+  font-size: 0.9rem;
+}
