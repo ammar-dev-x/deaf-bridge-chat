@@ -10,34 +10,44 @@
     .wrap { max-width: 920px; margin: 0 auto; display: grid; gap: 12px; }
     .card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 12px; }
     .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    button, input { border-radius: 10px; border: 1px solid #475569; padding: 10px 12px; font-size: 14px; }
+    button, input, select { border-radius: 10px; border: 1px solid #475569; padding: 10px 12px; font-size: 14px; }
     button { background: #38bdf8; color: #061220; font-weight: 700; cursor: pointer; border: 0; }
     button.sec { background: #0f172a; color: #f8fafc; border: 1px solid #475569; }
+    input, select { background: #0f172a; color: #f8fafc; }
     .stage { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #020617; border-radius: 12px; overflow: hidden; }
     video, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
     .badge { margin-top: 8px; font-size: 18px; font-weight: 800; color: #7dd3fc; }
     .note { font-size: 12px; color: #cbd5e1; margin-top: 4px; }
+    .pill { display: inline-flex; gap: 6px; align-items: center; background: #0f172a; border: 1px solid #38bdf8; color: #7dd3fc; padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; }
     .tabs { display: flex; gap: 8px; margin-bottom: 10px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
     .item { background: #0f172a; color: #fff; border: 1px solid #334155; border-radius: 10px; padding: 10px; text-align: right; cursor: pointer; }
     .hidden { display: none; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .chip { background: #0f172a; border: 1px solid #475569; border-radius: 999px; padding: 4px 10px; font-size: 12px; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="card">
-      <div class="tabs">
-        <button id="tabCam" type="button">كاميرا الإشارة (Demo)</button>
-        <button id="tabDict" type="button" class="sec">القاموس والنطق</button>
+      <div class="bar" style="justify-content:space-between;margin-bottom:8px;">
+        <div class="tabs" style="margin:0;">
+          <button id="tabCam" type="button">كاميرا الإشارة</button>
+          <button id="tabDict" type="button" class="sec">القاموس والنطق</button>
+        </div>
+        <span class="pill"><span class="dot" id="statusDot"></span><span id="buildTag">v2.1-collect · جاهز</span></span>
       </div>
       <div class="bar">
         <button id="startBtn" type="button">تشغيل الكاميرا</button>
         <button id="flipCamBtn" type="button" class="sec">قلب الكاميرا</button>
         <button id="stopBtn" type="button" class="sec">إيقاف</button>
         <button id="speakPredBtn" type="button" class="sec">انطق النتيجة</button>
+        <button id="testVoiceBtn" type="button" class="sec">اختبار صوت</button>
       </div>
-      <div id="predText" class="badge">النتيجة التجريبية: لا توجد يد ظاهرة</div>
-      <div class="note">تنبيه: هذا نموذج تجريبي لتتبع اليد (21 نقطة) وتصنيف أوضاع أولية فقط، وليس مترجماً كاملاً للغة الإشارة العربية.</div>
+      <div id="predText" class="badge">النتيجة: لا توجد يد ظاهرة</div>
+      <div id="telemetry" class="note">الحالة: في الانتظار | النقاط: 0 | FPS: 0 | العينات: 0 | آخر تحميل: --:--:--</div>
+      <div class="note">تنبيه: المطابقة الفورية تعتمد على العينات التي تسجلها بنفسك فوق نقاط اليد (21 نقطة)، والقواعد الافتراضية تعمل فقط عند عدم وجود عينات.</div>
     </div>
 
     <div id="camPanel" class="card">
@@ -45,6 +55,16 @@
         <video id="video" playsinline muted></video>
         <canvas id="canvas"></canvas>
       </div>
+
+      <div class="bar" style="margin-top:10px;">
+        <select id="labelSelect" style="min-width:170px;"></select>
+        <input id="customLabel" type="text" placeholder="أو اكتب اسم إشارة جديدة..." style="flex:1;min-width:180px;" />
+        <button id="saveOneBtn" type="button">حفظ عينة</button>
+        <button id="burstBtn" type="button" class="sec">تسجيل 30 فريم</button>
+        <button id="exportBtn" type="button" class="sec">تصدير JSON</button>
+        <button id="clearSamplesBtn" type="button" class="sec">مسح العينات</button>
+      </div>
+      <div id="sampleCounts" class="chips"></div>
     </div>
 
     <div id="dictPanel" class="card hidden">
@@ -56,23 +76,123 @@
   <script type="module">
     import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 
+    const STORAGE_KEY = "deaf_bridge_sign_samples_v1";
     const video = document.getElementById("video");
     const canvas = document.getElementById("canvas");
     const ctx = canvas.getContext("2d");
     const predText = document.getElementById("predText");
+    const telemetry = document.getElementById("telemetry");
+    const buildTag = document.getElementById("buildTag");
+    const statusDot = document.getElementById("statusDot");
+    const labelSelect = document.getElementById("labelSelect");
+    const customLabel = document.getElementById("customLabel");
+    const sampleCounts = document.getElementById("sampleCounts");
 
+    const loadedAt = new Date().toLocaleTimeString("ar-EG");
     let handLandmarker = null;
     let stream = null;
     let rafId = null;
     let facingMode = "user";
     let lastPrediction = "";
-    let lastSpoken = "";
+    let latestLandmarks = null;
+    let frameCount = 0;
+    let lastFpsTime = performance.now();
+    let fps = 0;
+    let samples = loadSamples();
 
     const SAMPLE_SIGNS = [
       [19,"أسرة"],[22,"أب"],[23,"أم"],[89,"مسجد"],[157,"بيت"],[280,"خبز"],[281,"شاي"],[299,"ماء"],
       [400,"سؤال"],[401,"جواب"],[586,"مستشفى"],[610,"ألم"],[916,"طبيب"],[944,"نقود"],[1073,"أنا"],
       [1113,"كم ؟"],[1117,"كيف ؟"],[1125,"يأكل"],[1126,"يشرب"],[1147,"يساعد"],[1240,"السلام عليكم"],[1242,"شكرا"]
     ];
+
+    labelSelect.innerHTML = SAMPLE_SIGNS.map(([, w]) => `<option value="${w}">${w}</option>`).join("");
+
+    function loadSamples() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+        return Array.isArray(raw) ? raw : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function persistSamples() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(samples));
+      renderSampleCounts();
+    }
+
+    function getActiveLabel() {
+      return (customLabel.value || labelSelect.value || "").trim();
+    }
+
+    function normalizeLandmarks(lm) {
+      const wrist = lm[0];
+      const rel = lm.map(p => [p.x - wrist.x, p.y - wrist.y, (p.z || 0) - (wrist.z || 0)]);
+      let maxNorm = 1e-6;
+      for (const [x, y, z] of rel) {
+        const d = Math.hypot(x, y, z);
+        if (d > maxNorm) maxNorm = d;
+      }
+      return rel.flatMap(([x, y, z]) => [x / maxNorm, y / maxNorm, z / maxNorm]);
+    }
+
+    function cosineSimilarity(a, b) {
+      let dot = 0, na = 0, nb = 0;
+      for (let i = 0; i < a.length; i++) {
+        dot += a[i] * b[i];
+        na += a[i] * a[i];
+        nb += b[i] * b[i];
+      }
+      return dot / (Math.sqrt(na) * Math.sqrt(nb) || 1);
+    }
+
+    function classifyFallback(lm) {
+      const extended = (tip, pip) => lm[tip].y < lm[pip].y;
+      const indexUp = extended(8, 6);
+      const middleUp = extended(12, 10);
+      const ringUp = extended(16, 14);
+      const pinkyUp = extended(20, 18);
+      const count = [indexUp, middleUp, ringUp, pinkyUp].filter(Boolean).length;
+
+      if (count === 0) return { label: "قبضة / توقف", mode: "افتراضي" };
+      if (indexUp && !middleUp && !ringUp && !pinkyUp) return { label: "واحد / أنا", mode: "افتراضي" };
+      if (count >= 4) return { label: "مرحباً / كف مفتوح", mode: "افتراضي" };
+      return { label: "غير مصنفة (سجّل عينة لها)", mode: "افتراضي" };
+    }
+
+    function classifyWithSamples(lm) {
+      if (!samples.length) return classifyFallback(lm);
+      const vec = normalizeLandmarks(lm);
+      let best = { label: "", score: -1 };
+      for (const row of samples) {
+        const score = cosineSimilarity(vec, row.vec);
+        if (score > best.score) best = { label: row.label, score };
+      }
+      if (best.score >= 0.84) {
+        return { label: `${best.label} (${Math.round(best.score * 100)}%)`, clean: best.label, mode: "عيناتك" };
+      }
+      const fb = classifyFallback(lm);
+      return { label: `${fb.label} — أقرب عينة: ${best.label} (${Math.round(best.score * 100)}%)`, clean: fb.label, mode: "مختلط" };
+    }
+
+    function renderSampleCounts() {
+      const map = new Map();
+      for (const s of samples) map.set(s.label, (map.get(s.label) || 0) + 1);
+      const entries = [...map.entries()].sort((a, b) => b[1] - a[1]);
+      sampleCounts.innerHTML = entries.length
+        ? entries.map(([k, v]) => `<span class="chip">${k}: ${v}</span>`).join("")
+        : `<span class="chip">لا توجد عينات مسجلة بعد</span>`;
+    }
+
+    function setStatus(label, color = "#22c55e") {
+      buildTag.textContent = `v2.1-collect · ${label}`;
+      statusDot.style.background = color;
+    }
+
+    function updateTelemetry(state, pts = 0) {
+      telemetry.textContent = `الحالة: ${state} | النقاط: ${pts} | FPS: ${fps} | العينات: ${samples.length} | آخر تحميل: ${loadedAt}`;
+    }
 
     function speak(text) {
       if (!text || !("speechSynthesis" in window)) return;
@@ -85,6 +205,8 @@
 
     async function initLandmarker() {
       if (handLandmarker) return;
+      setStatus("تحميل النموذج", "#f59e0b");
+      updateTelemetry("جاري تحميل MediaPipe...", 0);
       const vision = await FilesetResolver.forVisionTasks(
         "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
       );
@@ -96,20 +218,6 @@
         runningMode: "VIDEO",
         numHands: 1
       });
-    }
-
-    function classifyDemo(lm) {
-      const extended = (tip, pip) => lm[tip].y < lm[pip].y;
-      const indexUp = extended(8, 6);
-      const middleUp = extended(12, 10);
-      const ringUp = extended(16, 14);
-      const pinkyUp = extended(20, 18);
-      const count = [indexUp, middleUp, ringUp, pinkyUp].filter(Boolean).length;
-
-      if (count === 0) return "قبضة / توقف (تجريبي)";
-      if (indexUp && !middleUp && !ringUp && !pinkyUp) return "واحد / أنا (تجريبي)";
-      if (count >= 4) return "مرحباً / كف مفتوح (تجريبي)";
-      return "إشارة غير مصنفة في النموذج التجريبي";
     }
 
     function drawLandmarks(lm) {
@@ -129,17 +237,30 @@
       }
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
-      const res = handLandmarker.detectForVideo(video, performance.now());
+
+      frameCount++;
+      const now = performance.now();
+      if (now - lastFpsTime >= 1000) {
+        fps = frameCount;
+        frameCount = 0;
+        lastFpsTime = now;
+      }
+
+      const res = handLandmarker.detectForVideo(video, now);
       if (res.landmarks && res.landmarks.length > 0) {
         const lm = res.landmarks[0];
+        latestLandmarks = lm;
         drawLandmarks(lm);
-        const label = classifyDemo(lm);
-        lastPrediction = label.replace(" (تجريبي)", "");
-        predText.textContent = `النتيجة التجريبية: ${label}`;
+        const out = classifyWithSamples(lm);
+        lastPrediction = out.clean || out.label;
+        predText.textContent = `النتيجة (${out.mode}): ${out.label}`;
+        updateTelemetry("يد مرصودة", lm.length);
       } else {
+        latestLandmarks = null;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         lastPrediction = "";
-        predText.textContent = "النتيجة التجريبية: لا توجد يد ظاهرة";
+        predText.textContent = "النتيجة: لا توجد يد ظاهرة";
+        updateTelemetry("الكاميرا شغالة", 0);
       }
       rafId = requestAnimationFrame(loop);
     }
@@ -147,12 +268,12 @@
     async function startCamera() {
       stopCamera();
       await initLandmarker();
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode },
-        audio: false
-      });
+      setStatus("الكاميرا تعمل", "#22c55e");
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode }, audio: false });
       video.srcObject = stream;
       await video.play();
+      lastFpsTime = performance.now();
+      frameCount = 0;
       loop();
     }
 
@@ -163,21 +284,67 @@
         stream.getTracks().forEach(t => t.stop());
         stream = null;
       }
+      latestLandmarks = null;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      fps = 0;
+      setStatus("متوقف", "#94a3b8");
+      updateTelemetry("متوقف", 0);
     }
 
+    function saveCurrentSample() {
+      const label = getActiveLabel();
+      if (!label) return alert("اكتب أو اختر اسم إشارة أولاً.");
+      if (!latestLandmarks) return alert("لا توجد يد ظاهرة قدام الكاميرا.");
+      samples.push({ label, vec: normalizeLandmarks(latestLandmarks), ts: Date.now() });
+      persistSamples();
+      updateTelemetry("تم حفظ عينة", latestLandmarks.length);
+    }
+
+    document.getElementById("saveOneBtn").onclick = saveCurrentSample;
+    document.getElementById("burstBtn").onclick = () => {
+      const label = getActiveLabel();
+      if (!label) return alert("اكتب أو اختر اسم إشارة أولاً.");
+      let saved = 0;
+      const timer = setInterval(() => {
+        if (latestLandmarks) {
+          samples.push({ label, vec: normalizeLandmarks(latestLandmarks), ts: Date.now() });
+          saved++;
+          persistSamples();
+        }
+        if (saved >= 30 || timer._ticks++ >= 60) {
+          clearInterval(timer);
+          alert(`تم تسجيل ${saved} عينة لـ "${label}".`);
+        }
+      }, 90);
+      timer._ticks = 0;
+    };
+
+    document.getElementById("exportBtn").onclick = () => {
+      const blob = new Blob([JSON.stringify(samples, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "sign-samples.json";
+      a.click();
+    };
+
+    document.getElementById("clearSamplesBtn").onclick = () => {
+      if (!confirm("مسح كل العينات المسجلة؟")) return;
+      samples = [];
+      persistSamples();
+    };
+
     document.getElementById("startBtn").onclick = () => startCamera().catch(e => {
+      setStatus("خطأ كاميرا", "#ef4444");
       predText.textContent = `تعذر تشغيل الكاميرا: ${e.message}`;
+      updateTelemetry("فشل التشغيل", 0);
     });
     document.getElementById("flipCamBtn").onclick = () => {
       facingMode = facingMode === "user" ? "environment" : "user";
       if (stream) startCamera();
     };
     document.getElementById("stopBtn").onclick = stopCamera;
-    document.getElementById("speakPredBtn").onclick = () => {
-      if (lastPrediction && lastPrediction !== lastSpoken) lastSpoken = lastPrediction;
-      speak(lastPrediction);
-    };
+    document.getElementById("speakPredBtn").onclick = () => speak(lastPrediction);
+    document.getElementById("testVoiceBtn").onclick = () => speak("اختبار الصوت شغال تمام");
 
     const camPanel = document.getElementById("camPanel");
     const dictPanel = document.getElementById("dictPanel");
@@ -198,6 +365,8 @@
       dictGrid.querySelectorAll(".item").forEach(b => b.onclick = () => speak(b.dataset.w));
     }
     q.oninput = renderDict;
+    renderSampleCounts();
+    updateTelemetry("جاهز للاختبار", 0);
   </script>
 </body>
 </html>
